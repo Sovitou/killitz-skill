@@ -459,6 +459,7 @@
     const warnings = [];
     const mediaRaw = []; // videos, Lottie, canvas, embeds, inline SVGs — everything visual that isn't a plain <img>
     const fluid = new Map(); // element → { prop: source expression } for fluid sizing
+    const responsiveRaw = new Map(); // mediaText → Map(el → styleObj) for non-matching @media breakpoints
     const styleSets = []; // {node, style, pseudo}
     const elements = []; // [el, node]
     let nodeCount = 0;
@@ -1194,9 +1195,17 @@
         "gap", "row-gap", "column-gap", "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
         "margin", "margin-top", "margin-right", "margin-bottom", "margin-left", "font-size", "line-height",
         "width", "max-width", "min-width", "height", "min-height", "position", "top", "right", "bottom", "left",
-        "animation", "transition", "transform", "opacity", "overflow", "visibility",
+        "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-play-state",
+        "transition", "transition-property", "transition-duration", "transition-timing-function",
+        "transform", "opacity", "overflow", "visibility",
       ]);
-      const responsiveRaw = new Map(); // mediaText → Map(el → styleObj)
+      const RESP_SHORTHANDS = [
+        ["transition", ["transition-property", "transition-duration", "transition-timing-function"]],
+        ["animation", ["animation-name", "animation-duration", "animation-timing-function", "animation-play-state"]],
+        ["gap", ["row-gap", "column-gap"]],
+        ["padding", ["padding-top", "padding-right", "padding-bottom", "padding-left"]],
+        ["margin", ["margin-top", "margin-right", "margin-bottom", "margin-left"]],
+      ];
       let respChecks = 0;
       const onMediaRule = (mediaText, innerRules) => {
         if (respChecks > 180000 || responsiveRaw.size >= 8) return;
@@ -1209,9 +1218,18 @@
                 const sel = parentSel ? nest(r.selectorText, parentSel) : r.selectorText;
                 if (r.style.length && !STATE_RE.test(sel) && respChecks <= 180000) {
                   let props = null;
+                  const covered = new Set();
+                  for (const [sh, longs] of RESP_SHORTHANDS) {
+                    const sv = r.style.getPropertyValue(sh).trim();
+                    if (sv) {
+                      (props ||= []).push([sh, sv]);
+                      covered.add(sh);
+                      longs.forEach((l) => covered.add(l));
+                    }
+                  }
                   for (let i = 0; i < r.style.length; i++) {
                     const p = r.style[i];
-                    if (!RESP_PROPS.has(p)) continue;
+                    if (covered.has(p) || !RESP_PROPS.has(p)) continue;
                     const v = r.style.getPropertyValue(p).trim();
                     if (v) (props ||= []).push([p, v]);
                   }
@@ -1954,7 +1972,7 @@
       if (byKey.size) capsule.fluid = [...byKey.values()].slice(0, 60);
     }
     // Compact responsive breakpoint diffs, deduplicated onto shared style classes (.sK).
-    if (typeof responsiveRaw !== "undefined" && responsiveRaw.size) {
+    if (responsiveRaw.size) {
       const responsive = [];
       let totalRules = 0;
       for (const [media, byEl] of responsiveRaw) {

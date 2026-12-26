@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Killitz",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Select any UI on the web and capture its real design for AI: structure, styles, tokens, states and a screenshot.",
   "action": {
     "default_title": "Killitz: pick an element (Alt+Shift+C)",

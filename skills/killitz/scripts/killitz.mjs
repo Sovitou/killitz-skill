@@ -242,7 +242,7 @@ async function capture(listOnly = false) {
       await writeFile(path.join(out, "capture.json"), JSON.stringify({ title: site.pages[0].title, url: site.pages[0].url, missing: site.errors.length, items }));
       return console.log(`Saved ${items.length} parts to ${path.join(path.relative(process.cwd(), out) || ".", "capture.json")}`);
     }
-    const files = await S.kit(site, { target: o.target, compare: "Run the `compare` command of the Killitz skill on your page and this page's folder. It gives a score for every part and marks what differs in `diff.png`." }, { ask, from: start });
+    const files = await S.kit(site, { target: o.target, compare: "Run the `compare` command of the Killitz skill on your page and this page's folder to score every part and inspect `diff.png`, and run `motion --hover` (plus `--scroll` for scroll scenes) to verify animations, easing curves, and hover states." }, { ask, from: start });
     // The originals to compare with: each part's own picture, in its place.
     for (const page of site.pages) {
       const placed = page.parts.filter(({ part }) => !part.capsule.view); // a tab's content has no place of its own

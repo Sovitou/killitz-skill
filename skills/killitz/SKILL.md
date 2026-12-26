@@ -6,8 +6,9 @@ license: MIT
 compatibility: Requires Node.js 20+ and Google Chrome, Microsoft Edge, Brave, or Chromium.
 metadata:
   author: Sovitou
-  version: "0.9.0"
+  version: "0.10.0"
   homepage: https://killitz.com
+  skill-url: https://www.skills.sh/sovitou/killitz-skill/killitz
 ---
 
 # Killitz
@@ -57,10 +58,10 @@ It saves to `.killitz/<site>/`:
 | `styles.md` | The tokens and fonts every `page.md` uses by name, and how to read its code |
 | `design.md`, `design.css` | Colors, type, spacing, corners, shadows and motion |
 | `pages/<name>/original.png` | How the page looks |
-| `pages/<name>/page.md` | Exact HTML, CSS, images and motion, part by part |
+| `pages/<name>/page.md` | Exact HTML, CSS, responsive `@media` / `prefers-reduced-motion` diffs, images, shaders, and full motion (entrances, scroll-scrub curves, Framer Motion / GSAP, click states), part by part |
 | `pages/<name>/reference.html` | The capture as plain HTML, to check a value. Never ship it |
 | `shared/shared.md` | Parts that are on several pages. Only when there are any |
-| `assets/` | Images and fonts. `assets/fonts.css` loads the site's own font files |
+| `assets/` | Images, fonts (`assets/fonts.css`), Three.js `.glb` + scene code, raw WebGL GLSL shaders + uniforms (`*-shaders.txt`), Lottie JSON, looping canvas clips (`*-clip.webm`), and contact sheets (`*-frames.jpg`) |
 
 If a page can't be captured (a sign-in, a robot check), say so. The Killitz browser extension works in the user's own
 Chrome, so suggest that. Don't try to get around the check.
@@ -87,8 +88,13 @@ collect its users' logins or payments, decline.
 2. Set up the fonts first, from `assets/fonts.css` or the Google Fonts link in `styles.md`. Wrong font files or weights put
    every line of text off. Then add the tokens from `styles.md`.
 3. `page.md` is long. List its parts with `grep -n "^## Part" page.md`, then read and build one part before the next.
-4. Copy exact values from the CSS. Don't estimate from the picture, and don't round 57px to 56px.
-5. Build the motion from the Motion and Interactions lines: same trigger, duration and curve. Respect `prefers-reduced-motion`.
+4. Copy exact values from the CSS and apply the `### Responsive breakpoints` overrides (`@media` width breakpoints and `prefers-reduced-motion`). Don't estimate from the picture, and don't round 57px to 56px.
+5. Build every animation and interactive state from `### Motion`, `### Interactions`, and `### Images and media`:
+   - **Page-load entrances** (recorded from `t = 0`: WAAPI, `animationstart`, `transitionstart`) and CSS `@keyframes` / `@starting-style`.
+   - **Scroll-scrubbed 0%–100% progress curves**, Framer Motion props & `MotionValue`s, bundled GSAP timelines, and scroll reveals.
+   - **Hover, focus, active, and click-triggered state transitions** (accordions, dropdowns, switches, modals/panels).
+   - **3D, shaders & interactive media**: Three.js `.glb` scenes + code, raw WebGL GLSL shaders & live uniforms (`*-shaders.txt`), Rive `.riv` + state machines (`@rive-app/react-canvas`), Lottie JSON, animated SVGs, or looping canvas clips (`*-clip.webm`).
+   - Always respect `prefers-reduced-motion`.
 6. Use real components and semantic HTML. The capture's class names (`s12`) and fixed widths are for reading, not shipping.
 
 ## 4. Measure, then fix
@@ -110,26 +116,45 @@ A changed brand or changed words lower the score. That is right: judge those par
 The capture has one width, so also check the page on a phone. Add `--width 390` to the same command, then look at the
 picture it saves: nothing cut off, nothing scrolling sideways.
 
-### Check the motion
+### Check the motion and hover states
 
-When the original moves, compare the same moments of both pages. Every frame shows its exact time, so timing and curves show:
+When the original moves or has hover/scroll transitions, compare the same moments of both pages. Every frame shows its exact time, and `--hover` tests real pointer hovers via CDP across matching interactive elements:
 
 ```bash
-node <skill>/scripts/killitz.mjs motion https://example.com http://localhost:3000 --seconds 4
+node <skill>/scripts/killitz.mjs motion https://example.com http://localhost:3000 --seconds 4 --hover
 ```
 
-Add `--scroll` for motion on scroll, or `--selector` for one part. The low rows say when the two differ: a difference that
-grows is a wrong duration, one in the middle is a wrong curve. The pictures of each moment are saved.
+Add `--scroll` for motion on scroll, or `--selector` for one part. The command prints:
+- Frame-by-frame visual match and automatic **Diagnosis** (phase-shift lag/lead timing drift vs. mid-curve easing/spring mismatch).
+- **Element style deltas** (computed `opacity` and `transform` differences on key elements).
+- **Hover check** (per-button/link hover `transform`, `bg`, `color`, `shadow`, `opacity` diffs when `--hover` is set).
+- `motion-report.json` alongside the saved frame PNGs so you can iterate until animations and hovers match.
 
 ## 5. Report
 
 Tell the user, in plain words:
 
 - what you built and where it is
-- the last score `compare` printed, and what still differs
+- the last score `compare` printed (desktop and 390px mobile), plus `motion --hover` / `motion-report.json` results, and what still differs
 - which images, logos, fonts and text still belong to the other site
 
 Never call it identical, and never give a score you didn't measure.
+
+## Ready-to-use prompt template
+
+Users can paste this template into any coding agent to ensure it uses the Killitz skill ([skills.sh/sovitou/killitz-skill/killitz](https://www.skills.sh/sovitou/killitz-skill/killitz)):
+
+```text
+Use the Killitz skill (https://www.skills.sh/sovitou/killitz-skill/killitz). If it is not installed yet, install it with `npx skills add Sovitou/killitz-skill`.
+
+Target URL: <URL>
+Goal: Rebuild with 95–100% visual and motion fidelity (or describe brand/copy changes).
+
+1. Run `killitz capture <URL>` (use `--map` first for multi-page sites, `--views all` for tabs).
+2. Rebuild from exact CSS values, tokens, responsive `@media` / `prefers-reduced-motion` rules, entrances, scroll-scrub curves, click state transitions, 3D `.glb` / raw WebGL shaders / Rive / Lottie / animated SVGs / canvas `.webm` clips.
+3. Verify visually with `killitz compare` at 1440px and 390px and fix `diff.png` mismatches.
+4. Verify animations and hover transitions with `killitz motion <URL> <LOCAL_URL> --seconds 4 --hover` (plus `--scroll` if scroll-animated) and resolve every issue in `motion-report.json`.
+```
 
 ---
 

@@ -296,8 +296,132 @@
     if (res.glb) m.model.glb = keep(Uint8Array.from(atob(res.glb), (c) => c.charCodeAt(0)));
   }
 
+  /** Minimal EBML/WebM muxer for VP8 VideoEncoder chunks so animated canvas clips work reliably in headed & headless Chrome. */
+  function muxWebmVP8(frames, width, height, durationMs) {
+    const concat = (parts) => {
+      const total = parts.reduce((s, p) => s + p.length, 0);
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const p of parts) { out.set(p, off); off += p.length; }
+      return out;
+    };
+    const vint = (n) => {
+      if (n < 0x7f) return new Uint8Array([0x80 | n]);
+      if (n < 0x3fff) return new Uint8Array([0x40 | (n >> 8), n & 0xff]);
+      if (n < 0x1fffff) return new Uint8Array([0x20 | (n >> 16), (n >> 8) & 0xff, n & 0xff]);
+      return new Uint8Array([0x10 | ((n >>> 24) & 0x0f), (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff]);
+    };
+    const idBytes = (id) => {
+      const a = [];
+      for (let v = id; v > 0; v = Math.floor(v / 256)) a.unshift(v & 0xff);
+      return new Uint8Array(a);
+    };
+    const el = (id, body) => {
+      const b = Array.isArray(body) ? concat(body) : body;
+      return concat([idBytes(id), vint(b.length), b]);
+    };
+    const uInt = (id, n) => {
+      const a = [];
+      let v = Math.max(0, Math.round(n));
+      do { a.unshift(v & 0xff); v = Math.floor(v / 256); } while (v > 0);
+      return el(id, new Uint8Array(a));
+    };
+    const str = (id, s) => el(id, new TextEncoder().encode(s));
+    const f64 = (id, n) => {
+      const b = new Uint8Array(8);
+      new DataView(b.buffer).setFloat64(0, n, false);
+      return el(id, b);
+    };
+    const ebml = el(0x1a45dfa3, [
+      uInt(0x4286, 1), uInt(0x42f7, 1), uInt(0x42f2, 4), uInt(0x42f3, 8),
+      str(0x4282, "webm"), uInt(0x4287, 2), uInt(0x4285, 2),
+    ]);
+    const info = el(0x1549a966, [
+      uInt(0x2ad7b1, 1_000_000),
+      f64(0x4489, Math.max(1, durationMs)),
+      str(0x4d80, "killitz"),
+      str(0x5741, "killitz"),
+    ]);
+    const tracks = el(0x1654ae6b, [
+      el(0xae, [
+        uInt(0xd7, 1), uInt(0x73c5, 1), uInt(0x83, 1),
+        str(0x86, "V_VP8"),
+        el(0xe0, [uInt(0xb0, width), uInt(0xba, height)]),
+      ]),
+    ]);
+    const clusters = [];
+    let cTime = 0;
+    let cBlocks = [];
+    const flushCluster = () => {
+      if (cBlocks.length) clusters.push(el(0x1f43b675, [uInt(0xe7, cTime), ...cBlocks]));
+      cBlocks = [];
+    };
+    for (const f of frames) {
+      if (cBlocks.length && (f.key || f.tMs - cTime > 30_000)) flushCluster();
+      if (!cBlocks.length) cTime = f.tMs;
+      const rel = Math.max(-32768, Math.min(32767, Math.round(f.tMs - cTime)));
+      const hdr = new Uint8Array([0x81, (rel >> 8) & 0xff, rel & 0xff, f.key ? 0x80 : 0x00]);
+      cBlocks.push(el(0xa3, concat([hdr, f.data])));
+    }
+    flushCluster();
+    return concat([ebml, el(0x18538067, [info, tracks, ...clusters])]);
+  }
+
   /** Records a short looping WebM video clip of an animated canvas when no 3D model or GLSL shaders were read. */
   async function recordCanvasClip(cv, ms = 1800) {
+    // Prefer WebCodecs VideoEncoder (works identically in headed & headless Chrome, never suffers 0-frame captureStream bugs).
+    if (typeof VideoEncoder !== "undefined" && typeof VideoFrame !== "undefined") {
+      try {
+        const sw = cv.width || Math.round(cv.getBoundingClientRect().width) || 0;
+        const sh = cv.height || Math.round(cv.getBoundingClientRect().height) || 0;
+        if (sw >= 2 && sh >= 2) {
+          const k = Math.min(1, 640 / sw);
+          const w = Math.max(2, Math.round(sw * k) & ~1);
+          const h = Math.max(2, Math.round(sh * k) & ~1);
+          const mirror = Object.assign(document.createElement("canvas"), { width: w, height: h });
+          const mx = mirror.getContext("2d");
+          const chunks = [];
+          let failed = false;
+          const enc = new VideoEncoder({
+            output: (ch) => {
+              const data = new Uint8Array(ch.byteLength);
+              ch.copyTo(data);
+              chunks.push({ tMs: Math.round(ch.timestamp / 1000), key: ch.type === "key", data });
+            },
+            error: () => { failed = true; },
+          });
+          enc.configure({ codec: "vp8", width: w, height: h, bitrate: 1_500_000, framerate: 20 });
+          const fps = 20, step = 1000 / fps;
+          const total = Math.max(8, Math.round(ms / step));
+          const t0 = performance.now();
+          for (let i = 0; i < total && !failed; i++) {
+            const wait = t0 + i * step - performance.now();
+            if (wait > 4) await sleep(wait);
+            try {
+              mx.clearRect(0, 0, w, h);
+              mx.drawImage(cv, 0, 0, w, h);
+              const vf = new VideoFrame(mirror, { timestamp: Math.round(i * step * 1000), duration: Math.round(step * 1000) });
+              enc.encode(vf, { keyFrame: i === 0 || i % 20 === 0 });
+              vf.close();
+            } catch {
+              failed = true;
+              break;
+            }
+          }
+          if (!failed) {
+            await enc.flush();
+            enc.close();
+            if (chunks.length >= 4) {
+              const webm = muxWebmVP8(chunks, w, h, Math.round(total * step));
+              if (webm.length > 512 && webm.length < 15_000_000) return webm;
+            }
+          } else {
+            try { enc.close(); } catch {}
+          }
+        }
+      } catch {}
+    }
+    // Fallback to MediaRecorder when WebCodecs isn't available (e.g. non-secure http:// page).
     if (typeof cv.captureStream !== "function" || typeof MediaRecorder === "undefined") return null;
     const type = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t));
     if (!type) return null;

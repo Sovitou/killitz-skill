@@ -49,7 +49,7 @@ const CLOCK = `(() => {
         else a.currentTime = at;
       }
       await Promise.all([...document.querySelectorAll("video")].filter((v) => v.duration).map((v) => new Promise((ok) => { const t = (ms / 1000) % v.duration; if (Math.abs(v.currentTime - t) < 0.001) return ok(); v.onseeked = ok; real.set(ok, 400); v.currentTime = t; })));
-      await new Promise((r) => real.raf(() => real.raf(r)));
+      await Promise.race([new Promise((r) => real.raf(() => real.raf(r))), new Promise((r) => real.set(r, 80))]);
     },
   };
 })()`;
@@ -72,6 +72,7 @@ async function stage(chrome, url, { width, height, seconds, scroll, selector, da
     width: clip?.width ?? width,
     height: clip?.height ?? height,
     async frame(ms) {
+      await tab.call("Page.bringToFront").catch(() => {});
       if (far > 0) {
         // Rest at the top, glide, rest at the bottom.
         const t = Math.min(1, Math.max(0, (ms / 1000 - 0.6) / Math.max(0.1, seconds - 1.4)));
@@ -194,6 +195,7 @@ async function compareHovers(chrome, urls, options) {
       .filter((p) => p.b)
       .slice(0, 5);
     const probe = async (tab, item) => {
+      await tab.call("Page.bringToFront").catch(() => {});
       await tab.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: item.cx, y: item.cy });
       await new Promise((r) => setTimeout(r, 360));
       const hover = await tab.evaluate(`(() => {
@@ -208,7 +210,8 @@ async function compareHovers(chrome, urls, options) {
       return hover;
     };
     for (const { a, b } of pairs) {
-      const [ha, hb] = await Promise.all([probe(tabs[0], a), probe(tabs[1], b)]);
+      const ha = await probe(tabs[0], a);
+      const hb = await probe(tabs[1], b);
       if (!ha || !hb) continue;
       const origChanged = Object.keys(a.rest).filter((k) => ha[k] !== a.rest[k]);
       const diffs = [];

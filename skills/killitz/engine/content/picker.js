@@ -9,7 +9,7 @@
   // Two drawn frames. A covered window draws none, so a capture there goes on after a moment instead of waiting for ever.
   const frames = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), sleep(500)]);
   // Chrome reads these files from disk each time but keeps the old background worker and manifest until the extension is reloaded.
-  const VERSION = "0.9.0"; // same as manifest.json
+  const VERSION = "0.10.0"; // same as manifest.json
   const outdated = () => chrome.runtime.getManifest().version !== VERSION;
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -1470,7 +1470,7 @@ textarea{transition:border-color .15s,box-shadow .15s}
     return c.toDataURL("image/jpeg", 0.85);
   }
   async function canvasMotion(el, capsule) {
-    const media = (capsule.media || []).filter((m) => m.kind === "canvas" && m.w >= 40 && m.h >= 40).slice(0, 2);
+    const media = (capsule.media || []).filter((m) => m.kind === "canvas" && m.w >= 40 && m.h >= 40).slice(0, 4);
     if (!media.length) return;
     const canvases = [...(el.localName === "canvas" ? [el] : []), ...el.querySelectorAll("canvas"), ...(media.some((m) => m.overlay) ? document.querySelectorAll("canvas") : [])];
     for (const m of media) {
